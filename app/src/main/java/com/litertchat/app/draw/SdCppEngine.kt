@@ -43,6 +43,11 @@ object SdCppEngine {
         DPMPP2M_SDE(18, "DPM++ 2M SDE"),
         DPMPP2M_SDE_BT(19, "DPM++ 2M SDE B&T"),
         LMS(20, "LMS"),
+
+        // 我们自己加进 sd.cpp 的一个采样器（上游没有）：A1111 的 "DPM++ 2M trailing"，
+        // 即 DPM++ 2M 少走最后一步、不把 sigma 归到 0。改动见 denoiser.hpp 的
+        // DPMPP2M_TRAILING_SAMPLE_METHOD 分支。仍是 code 21，新增只能往后追加。
+        DPMPP2M_TRAILING(21, "DPM++ 2M trailing"),
     }
 
     /** 调度器（对应 sd.cpp enum scheduler_t） */

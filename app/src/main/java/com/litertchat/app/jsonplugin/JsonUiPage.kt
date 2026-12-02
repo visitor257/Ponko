@@ -1037,6 +1037,7 @@ class JsonUiPage(
             "dpm++2m_sde" to SdCppEngine.Sampler.DPMPP2M_SDE,
             "dpm++2m_sde_bt" to SdCppEngine.Sampler.DPMPP2M_SDE_BT,
             "lms" to SdCppEngine.Sampler.LMS,
+            "dpm++2m_trailing" to SdCppEngine.Sampler.DPMPP2M_TRAILING,
         )
         aliases[key]?.let { return it }
         return SdCppEngine.Sampler.entries.firstOrNull { it.name.equals(key, true) }

@@ -31,8 +31,11 @@ android {
         //      + 摘掉模型导入菜单里那条跑不了的「视频（Wan / LTX-V 等）」
         // 38 = 2.2.1：视频生成（generate_video + 帧落盘）、JSON 插件机制（含内置视频页）、
         //      视频模型导入入口加回来（现在真的有出片管道了）
-        versionCode = 38
-        versionName = "2.2.1"
+        // 39 = 2.2.2：DPM++ 2M trailing 采样器（去掉最后一段 sigma，KDiffusion 口径）、
+        //      预测类型/采样器改为按模型集记忆、重复导入同文件时切到已有集而不是再存一份、
+        //      SEFI 家族探测放宽到 dual_time_embed.* 前缀并在失败时打印张量名
+        versionCode = 39
+        versionName = "2.2.2"
         ndk {
             // LiteRT-LM 与 llama.cpp 的 native 都只跑 arm64 真机，去掉 x86_64 可减小 APK
             abiFilters += "arm64-v8a"

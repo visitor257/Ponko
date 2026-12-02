@@ -3134,6 +3134,16 @@ static sd::Tensor<float> sample_k_diffusion(sample_method_t method,
                 return sample_dpmpp_2s_ancestral(model, std::move(x), sigmas, *noise_sampler, eta);
         case DPMPP2M_SAMPLE_METHOD:
             return sample_dpmpp_2m(model, std::move(x), sigmas);
+        case DPMPP2M_TRAILING_SAMPLE_METHOD:
+            // A1111 / k-diffusion 的 "DPM++ 2M trailing"：sigma 表去掉末尾的 0，
+            // 最后一步不归零、留一点残噪。ddim_trailing 是同一个思路（那边是靠
+            // Simple scheduler 的名字），这里直接裁掉最后一项，采样公式完全不动，
+            // 所以结果与上游的 dpmpp_2m 只在最后一步不同，方便对比。
+            // 少于 2 步时裁完就没区间了，原样传下去。
+            if (sigmas.size() > 2) {
+                sigmas.pop_back();
+            }
+            return sample_dpmpp_2m(model, std::move(x), sigmas);
         case DPMPP2Mv2_SAMPLE_METHOD:
             return sample_dpmpp_2m_v2(model, std::move(x), sigmas);
         case LCM_SAMPLE_METHOD:
