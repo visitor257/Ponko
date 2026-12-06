@@ -516,7 +516,8 @@ Java_com_litertchat_app_draw_SdCppEngine_nativeGenerate(
         jbyteArray initData, jint initWidth, jint initHeight, jfloat strength,
         jfloat flowShift,
         jobjectArray refData, jintArray refWidths, jintArray refHeights,
-        jint cacheMode, jfloat cacheThreshold, jint clipSkip) {
+        jint cacheMode, jfloat cacheThreshold, jint clipSkip,
+        jfloatArray customSigmas) {
     SdHandle* h = reinterpret_cast<SdHandle*>(handle);
     if (h == nullptr || h->ctx == nullptr) return nullptr;
 
@@ -697,6 +698,32 @@ Java_com_litertchat_app_draw_SdCppEngine_nativeGenerate(
         LOGI("flow_shift: model default");
     }
 
+    // ---- 自定义 sigma 表 ----
+    //
+    // sd.cpp 的一等能力（sd_sample_params_t.custom_sigmas）：给了表就完全不走
+    // scheduler 计算，total_steps 自动改成 count - 1。这里只做拷贝，**不解释表的
+    // 含义** —— 怎么裁、怎么拼由调用方决定，宿主的采样器列表里不因此多出任何一项。
+    //
+    // 指针必须在 generate_image 期间有效 → 末尾统一释放。
+    jfloat* sigmaBuf = nullptr;
+    if (customSigmas != nullptr) {
+        const jsize sigmaN = env->GetArrayLength(customSigmas);
+        if (sigmaN >= 2) {
+            sigmaBuf = env->GetFloatArrayElements(customSigmas, nullptr);
+            if (sigmaBuf != nullptr) {
+                g.sample_params.custom_sigmas       = sigmaBuf;
+                g.sample_params.custom_sigmas_count = static_cast<int>(sigmaN);
+                LOGI("custom sigmas: %d points (%.4f .. %.4f)", static_cast<int>(sigmaN),
+                     sigmaBuf[0], sigmaBuf[sigmaN - 1]);
+            } else {
+                LOGE("custom sigmas: GetFloatArrayElements returned null");
+            }
+        } else {
+            // 一个点构不成区间；直接忽略并退回 scheduler，比悄悄出张黑图好。
+            LOGE("custom sigmas rejected: %d points (need >= 2)", static_cast<int>(sigmaN));
+        }
+    }
+
     // ---- 采样缓存（EasyCache / UCache）----
     //
     // 这两者在 sd.cpp 里是**互斥的两套实现**，按模型结构分工，选错了只会退化成不缓存：
@@ -754,6 +781,9 @@ Java_com_litertchat_app_draw_SdCppEngine_nativeGenerate(
     if (initBytes != nullptr && initData != nullptr) {
         env->ReleaseByteArrayElements(initData, initBytes, JNI_ABORT);
     }
+    if (sigmaBuf != nullptr && customSigmas != nullptr) {
+        env->ReleaseFloatArrayElements(customSigmas, sigmaBuf, JNI_ABORT);
+    }
     for (auto& hold : refHolds) {
         env->ReleaseByteArrayElements(hold.first, hold.second, JNI_ABORT);
         env->DeleteLocalRef(hold.first);
@@ -775,6 +805,31 @@ Java_com_litertchat_app_draw_SdCppEngine_nativeGenerate(
 //
 // 进度回调复用同一个全局 sd_progress_callback：加载权重与采样共用，
 // 判据仍是「报告的总数 == 请求步数」，所以这里照旧设 req_steps。
+// nativeSigmas(handle, steps, scheduler, width, height) -> float[]?
+//
+// 导出 sd.cpp 在当前参数下会用的 sigma 表，**不做任何变换**。这是给外部的原语：
+// 拿到表 → 自己裁/拼 → 通过 nativeGenerate 的 customSigmas 传回来。
+// 宿主自己不用它，所以这里不出现任何采样器名字。
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_litertchat_app_draw_SdCppEngine_nativeSigmas(
+        JNIEnv* env, jobject /*thiz*/,
+        jlong handle, jint steps, jint scheduler, jint width, jint height) {
+    SdHandle* h = reinterpret_cast<SdHandle*>(handle);
+    if (h == nullptr || h->ctx == nullptr) return nullptr;
+
+    float* raw = nullptr;
+    const int n = sd_get_sigmas(h->ctx, steps, width, height,
+                                static_cast<enum scheduler_t>(scheduler), &raw);
+    if (n <= 0 || raw == nullptr) return nullptr;
+
+    jfloatArray out = env->NewFloatArray(n);
+    if (out != nullptr) {
+        env->SetFloatArrayRegion(out, 0, n, reinterpret_cast<const jfloat*>(raw));
+    }
+    std::free(raw);
+    return out;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_litertchat_app_draw_SdCppEngine_nativeSupportsVideo(
         JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {

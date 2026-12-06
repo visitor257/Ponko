@@ -2,6 +2,7 @@
 package com.litertchat.app
 
 import android.graphics.Bitmap
+import com.litertchat.app.draw.SdCppEngine
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,7 +22,7 @@ import java.util.concurrent.Executors
  *
  * **一个实例只服务一类接口**（[Role]）：
  * - [Role.CHAT]：`/v1/chat/completions` + `/v1/models`（对话模型）
- * - [Role.DRAW]：`/v1/images/generations` + `/v1/models`（绘图模型）
+ * - [Role.DRAW]：`/v1/images/generations` + `/v1/sigmas` + `/v1/models`（绘图模型）
  *
  * 两类接口是**互相独立**的：各有各的端口、key、开关与统计数据（见 [ApiService]）。
  * 之所以不像最初那样挤在一个端口上：它们的服务对象、资源占用、安全暴露面都不一样——
@@ -138,6 +139,11 @@ class ApiServer(
             method == "POST" && path == "/v1/images/generations" ->
                 if (role == Role.DRAW) imagesGenerations(s, body) else wrongRole(s, "/v1/images/generations", "draw")
 
+            // 导出当前参数下的 sigma 表：给外部（插件 / 脚本）自己裁、再作为
+            // images/generations 的 sigmas 传回来。宿主只转述 sd.cpp 算出的那张表。
+            method == "POST" && path == "/v1/sigmas" ->
+                if (role == Role.DRAW) sigmasEndpoint(s, body) else wrongRole(s, "/v1/sigmas", "draw")
+
             else -> respondJson(s, 404, JSONObject().put("error", JSONObject()
                 .put("message", "Not found: $method $path").put("type", "invalid_request_error")))
         }
@@ -184,6 +190,60 @@ class ApiServer(
 
     private fun errJson(message: String, type: String): JSONObject =
         JSONObject().put("error", JSONObject().put("message", message).put("type", type))
+
+    // ==================== /v1/sigmas ====================
+
+    /**
+     * 导出当前参数下 sd.cpp 会用的 sigma 表，**原样返回，不做任何变换**。
+     *
+     * 存在的理由：表依赖 scheduler + 模型架构的 sigma_min/sigma_max，外部（插件 / 脚本）
+     * 自己复刻一遍容易算错。拿到这张表 → 自己裁掉一段 / 插值 / 换成别的调度 → 作为
+     * `sigmas` 传回 `/v1/images/generations`，就得到「自定义采样调度」。
+     *
+     * 请求体可全空：`{"steps":8,"scheduler":"karras","width":512,"height":512}`，
+     * 没给的沿用 App 当前设置。返回 `{"sigmas":[...],"steps":N}`，步数 = 表长 - 1。
+     */
+    private fun sigmasEndpoint(s: Socket, body: ByteArray) {
+        val req = if (body.isEmpty()) JSONObject()
+        else runCatching { JSONObject(String(body, Charsets.UTF_8)) }.getOrNull()
+        if (req == null) {
+            respondJson(s, 400, errJson("Invalid JSON body", "invalid_request_error"))
+            return
+        }
+        if (!DrawCore.isReady()) {
+            respondJson(s, 503, errJson(
+                "No drawing model loaded in Ponko. Open the app and load one first.",
+                "server_error"))
+            return
+        }
+        val steps = when {
+            req.has("steps") -> req.optInt("steps")
+            req.has("num_inference_steps") -> req.optInt("num_inference_steps")
+            else -> null
+        }?.takeIf { it > 0 }
+        val schedName = req.optString("scheduler", "").trim()
+        val scheduler = if (schedName.isEmpty()) null else {
+            SdCppEngine.Scheduler.entries.firstOrNull {
+                it.name.equals(schedName, true) || it.label.equals(schedName, true)
+            } ?: run {
+                respondJson(s, 400, errJson(
+                    "unknown scheduler \"$schedName\"; try one of " +
+                        SdCppEngine.Scheduler.entries.joinToString(", ") { it.name.lowercase() },
+                    "invalid_request_error"))
+                return
+            }
+        }
+        val w = req.optInt("width", 0).takeIf { it > 0 }
+        val hgt = req.optInt("height", 0).takeIf { it > 0 }
+        val sigmas = DrawCore.sigmas(steps, scheduler, w, hgt)
+        if (sigmas == null || sigmas.size < 2) {
+            respondJson(s, 500, errJson("sigma table unavailable for this model", "server_error"))
+            return
+        }
+        val arr = JSONArray()
+        for (v in sigmas) arr.put(v.toDouble())
+        respondJson(s, 200, JSONObject().put("sigmas", arr).put("steps", sigmas.size - 1))
+    }
 
     // ==================== /v1/images/generations ====================
 
@@ -253,6 +313,11 @@ class ApiServer(
         }
         val negative = if (req.has("negative_prompt")) req.optString("negative_prompt") else null
         val seed0 = if (req.has("seed")) req.optLong("seed") else -1L
+        // 可选的自定义 sigma 表（JSON 浮点数组）。给了就完全跳过 scheduler，
+        // 步数以表长为准（size - 1），此时 steps 参数被忽略。
+        val sigmas = req.optJSONArray("sigmas")?.let { a ->
+            FloatArray(a.length()) { i -> a.optDouble(i).toFloat() }
+        }?.takeIf { it.size >= 2 }
 
         served++
         lastRequest = "#$served draw n=$n · " + prompt.take(40).replace("\n", " ")
@@ -261,7 +326,8 @@ class ApiServer(
         try {
             // n 张一起交给 DrawCore（同一次持锁连着出），避免两张之间被界面插队
             val results = runBlocking {
-                DrawCore.generate(prompt, n, seed0, steps, cfg, w, hgt, negative)
+                DrawCore.generate(prompt, n, seed0, steps, cfg, w, hgt, negative,
+                    customSigmas = sigmas)
             }
             for (r in results) {
                 val baos = java.io.ByteArrayOutputStream()

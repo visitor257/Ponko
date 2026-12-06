@@ -101,6 +101,29 @@ object DrawCore {
      */
     fun currentHandle(): Long = handle
 
+    /**
+     * 导出当前参数下 sd.cpp 会用的那张 sigma 表（没加载模型返回 null）。
+     *
+     * 只把表交出去，**不做任何裁剪**：少走一段、插值、换调度都是调用方的事，
+     * 宿主不因此多出任何采样器。
+     */
+    fun sigmas(
+        steps: Int? = null,
+        scheduler: SdCppEngine.Scheduler? = null,
+        width: Int? = null,
+        height: Int? = null,
+    ): FloatArray? {
+        val h = handle
+        if (h == 0L) return null
+        val p = params
+        return SdCppEngine.sigmas(
+            h,
+            steps ?: p.steps,
+            scheduler ?: p.scheduler,
+            width ?: p.width,
+            height ?: p.height,
+        )
+    }
 
     fun requestCancel() {
         cancelFlag = true
@@ -127,6 +150,13 @@ object DrawCore {
         negative: String? = null,
         sampler: SdCppEngine.Sampler? = null,
         scheduler: SdCppEngine.Scheduler? = null,
+        /**
+         * 自定义 sigma 表；null = 按 scheduler 正常计算。
+         *
+         * 传了表就完全跳过 scheduler，步数以表长为准。调用方（目前是 JSON 插件页）
+         * 负责先把 [SdCppEngine.sigmas] 取出来、变换，再传回来——DrawCore 只搬运。
+         */
+        customSigmas: FloatArray? = null,
         onStep: ((Int, Int) -> Unit)? = null,
     ): List<Result> {
         if (!lock.tryLock()) throw IllegalStateException("绘图引擎正忙")
@@ -165,6 +195,7 @@ object DrawCore {
                         cacheMode = p.cacheMode,
                         cacheThreshold = p.cacheThreshold,
                         clipSkip = p.clipSkip,
+                        customSigmas = customSigmas,
                         // 只在 sampling=true 时上报：false 是权重加载（张量数），
                         // 拿去当进度会让进度条在 178/178 → 18/18 之间乱跳。
                         cb = { cur, total, sampling ->

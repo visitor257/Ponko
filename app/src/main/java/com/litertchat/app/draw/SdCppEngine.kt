@@ -43,11 +43,6 @@ object SdCppEngine {
         DPMPP2M_SDE(18, "DPM++ 2M SDE"),
         DPMPP2M_SDE_BT(19, "DPM++ 2M SDE B&T"),
         LMS(20, "LMS"),
-
-        // 我们自己加进 sd.cpp 的一个采样器（上游没有）：A1111 的 "DPM++ 2M trailing"，
-        // 即 DPM++ 2M 少走最后一步、不把 sigma 归到 0。改动见 denoiser.hpp 的
-        // DPMPP2M_TRAILING_SAMPLE_METHOD 分支。仍是 code 21，新增只能往后追加。
-        DPMPP2M_TRAILING(21, "DPM++ 2M trailing"),
     }
 
     /** 调度器（对应 sd.cpp enum scheduler_t） */
@@ -169,6 +164,14 @@ object SdCppEngine {
         cacheMode: Int,
         cacheThreshold: Float,
         clipSkip: Int,
+        /**
+         * 自定义 sigma 表；null = 走 scheduler 计算。
+         *
+         * 非 null 时 sd.cpp **完全跳过 scheduler**，步数自动按 `size - 1` 对齐。
+         * 宿主只做透传、不解释内容——用它拼出什么采样行为（裁尾、拼接、重标定）
+         * 是调用方的事，宿主的采样器列表里不会因此多出任何一项。
+         */
+        customSigmas: FloatArray?,
     ): IntArray?
 
     /** 已加载模型自带的参考图预设名；不支持参考图时返回 null（见 nativeRefImagePreset 注释） */
@@ -324,6 +327,14 @@ object SdCppEngine {
         cacheThreshold: Float = 0f,
         /** CLIP 层截断；<= 0 表示模型默认。只对 SD1.5 / SD2 / SDXL 生效 */
         clipSkip: Int = 0,
+        /**
+         * 自定义 sigma 表；null = 按 [scheduler] 正常计算。
+         *
+         * 传了表就完全跳过 scheduler，步数以表长为准（`size - 1`）。
+         * 典型用法是先用 [sigmas] 取到基础表，变换后（如去掉最后一个元素）
+         * 再传回来——宿主不认识这种变换，它只是一个透传通道。
+         */
+        customSigmas: FloatArray? = null,
     ): Bitmap? {
         val effectiveSeed = if (seed < 0) (System.currentTimeMillis() % 1_000_000_000L) else seed
         val useInit = initImage != null && initImage.isNotEmpty() && initWidth > 0 && initHeight > 0
@@ -345,6 +356,7 @@ object SdCppEngine {
             cacheMode?.code ?: 0,
             cacheThreshold,
             clipSkip,
+            customSigmas,
         ) ?: return null
         if (px.isEmpty()) return null
         return Bitmap.createBitmap(px, width, height, Bitmap.Config.ARGB_8888)
@@ -356,6 +368,27 @@ object SdCppEngine {
     /** 已加载的模型是不是视频模型 */
     fun supportsVideo(handle: Long): Boolean =
         runCatching { nativeSupportsVideo(handle) }.getOrDefault(false)
+
+    /**
+     * 取当前参数下 sd.cpp 会用的 sigma 表，**不做任何变换**。
+     *
+     * 这是给外部（插件）用的原语：拿到表 → 自己变换 → 通过 [render] 的
+     * `customSigmas` 传回来，就能接管采样 schedule 而无需宿主认识那种变换。
+     *
+     * 失败返回 null。注意 `scheduler` 不能是「自动」——解析自动档需要 sample method，
+     * 猜出来的表可能跟真实运行不一致，所以 native 那边直接拒绝。
+     */
+    fun sigmas(handle: Long, steps: Int, scheduler: Scheduler, width: Int, height: Int): FloatArray? =
+        runCatching { nativeSigmas(handle, steps, scheduler.code, width, height) }.getOrNull()
+
+    /** 导出 sigma 表（见 [sigmas]）；失败返回 null */
+    external fun nativeSigmas(
+        handle: Long,
+        steps: Int,
+        scheduler: Int,
+        width: Int,
+        height: Int,
+    ): FloatArray?
 
     /**
      * 生成一段视频，返回每帧 PNG 的路径（按帧序）。

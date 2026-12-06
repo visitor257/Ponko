@@ -31,9 +31,9 @@ android {
         //      + 摘掉模型导入菜单里那条跑不了的「视频（Wan / LTX-V 等）」
         // 38 = 2.2.1：视频生成（generate_video + 帧落盘）、JSON 插件机制（含内置视频页）、
         //      视频模型导入入口加回来（现在真的有出片管道了）
-        // 39 = 2.2.2：DPM++ 2M trailing 采样器（去掉最后一段 sigma，KDiffusion 口径）、
-        //      预测类型/采样器改为按模型集记忆、重复导入同文件时切到已有集而不是再存一份、
-        //      SEFI 家族探测放宽到 dual_time_embed.* 前缀并在失败时打印张量名
+        // 39 = 2.2.2：采样 schedule 通道 —— 宿主不认识任何新采样器，只把 sd.cpp 本来就
+        //      有的 custom_sigmas 透传出去、并导出 sigma 表；谁拿它拼出什么采样行为
+        //      （裁尾、拼接、重标定）由调用方决定
         versionCode = 39
         versionName = "2.2.2"
         ndk {

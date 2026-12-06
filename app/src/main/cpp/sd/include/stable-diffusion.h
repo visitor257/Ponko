@@ -57,7 +57,6 @@ enum sample_method_t {
     DPMPP2M_SDE_SAMPLE_METHOD,
     DPMPP2M_SDE_BT_SAMPLE_METHOD,
     LMS_SAMPLE_METHOD,
-    DPMPP2M_TRAILING_SAMPLE_METHOD,
     SAMPLE_METHOD_COUNT
 };
 
@@ -543,6 +542,23 @@ SD_API int32_t sd_get_num_physical_cores();
 SD_API const char* sd_get_system_info();
 SD_API bool sd_ctx_supports_image_generation(const sd_ctx_t* sd_ctx);
 SD_API bool sd_ctx_supports_video_generation(const sd_ctx_t* sd_ctx);
+
+// Exports the sigma schedule sd.cpp would use for a given step count / resolution /
+// scheduler, without applying any sampler-specific transformation.
+//
+// It exists so a caller can take over the schedule: read the table, transform it
+// (drop the tail, rescale, splice two schedules), then hand it back through
+// sd_sample_params_t.custom_sigmas. The library itself has no opinion about what
+// the caller does with it, which is why nothing here is named after a sampler.
+//
+// scheduler must be a concrete value; SCHEDULER_COUNT ("auto") is rejected because
+// resolving it needs the sample method, and guessing here would return a schedule
+// that differs from the one a real run would use.
+//
+// On success *out_sigmas points at a malloc'd array the caller must free(), and the
+// return value is its element count (always >= 2). Returns 0 on failure.
+SD_API int sd_get_sigmas(sd_ctx_t* sd_ctx, int steps, int width, int height,
+                         enum scheduler_t scheduler, float** out_sigmas);
 
 // ControlNet hot-swap APIs are not safe to call while generation is in flight.
 SD_API bool sd_ctx_load_control_net(sd_ctx_t* sd_ctx, const char* path);

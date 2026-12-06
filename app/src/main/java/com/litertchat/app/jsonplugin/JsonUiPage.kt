@@ -17,6 +17,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import com.litertchat.app.DrawCore
 import com.litertchat.app.PonkoTheme
 import com.litertchat.app.R
 import com.litertchat.app.draw.SdCppEngine
@@ -24,6 +25,10 @@ import com.litertchat.app.plugin.PluginSession
 import com.litertchat.app.video.FramesView
 import com.litertchat.app.video.VideoRunner
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * **JSON 插件的页面** —— 数据来自一份 `.json`，执行全部归宿主。
@@ -84,6 +89,15 @@ class JsonUiPage(
     private var tabChips: LinearLayout? = null
 
     private var framesView: FramesView? = null
+
+    /**
+     * `host.draw` 的协程作用域。
+     *
+     * 和视频那边不同：VideoRunner 是全局单例（同一时刻只该有一路视频在跑），
+     * 而图片生成走 [DrawCore]，它自己带锁，所以这里只借一个主线程作用域来
+     * 收回调 —— 出图本身在 DrawCore 内部的 IO 线程上跑。
+     */
+    private val drawScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     // ==================== 构建 ====================
 
@@ -775,8 +789,12 @@ class JsonUiPage(
     private fun execute(action: JsonPlugin.Action) {
         when {
             action.call == HostActions.VIDEO -> runVideo(action)
+            action.call == HostActions.DRAW -> runDraw(action)
             action.call == HostActions.CANCEL -> {
                 VideoRunner.cancel()
+                // 图片走的是 DrawCore（和 OpenAI 兼容 API 同一条路），
+                // 它是独立的取消标志，不一起清的话「停止」对 host.draw 无效。
+                DrawCore.requestCancel()
                 setStatusText(act.getString(R.string.s_795))
             }
             action.call == HostActions.VIDEO_UNLOAD -> {
@@ -900,6 +918,97 @@ class JsonUiPage(
         })
     }
 
+    // ==================== host.draw ====================
+
+    /**
+     * 跑一张图。
+     *
+     * 用**已经加载好的**绘图模型 —— 和 `/v1/images/generations` 一样不替调用方加载：
+     * 加载要几十秒，而且换模型会把主绘图页的状态也换掉。插件页要自己写清
+     * 「先去绘图页加载一个模型」。
+     *
+     * `sigmas` 是逗号分隔的数字，作为 sd.cpp 的 `custom_sigmas` 原样透传；给了表
+     * 就完全跳过 scheduler。**宿主不认识表里代表什么采样器** —— 页面上把它叫
+     * 「DPM++ 2M trailing」也好、别的也好，主程序的采样器列表里都没有对应实体。
+     */
+    private fun runDraw(action: JsonPlugin.Action) {
+        val args = action.args.mapValues { resolve(it.value) }
+        val prompt = args["prompt"].orEmpty().trim()
+        if (prompt.isEmpty()) {
+            appendLog(act.getString(R.string.s_798))
+            return
+        }
+        if (!DrawCore.isReady()) {
+            appendLog(act.getString(R.string.s_843))
+            return
+        }
+        if (DrawCore.busy || DrawCore.uiBusy) {
+            appendLog(act.getString(R.string.s_844))
+            return
+        }
+        val rawSigmas = args["sigmas"].orEmpty().trim()
+        val sigmas = if (rawSigmas.isEmpty()) null else parseSigmas(rawSigmas)
+        if (rawSigmas.isNotEmpty() && sigmas == null) {
+            appendLog(act.getString(R.string.s_845))
+            return
+        }
+
+        setRunning(true)
+        setProgress(0f)
+        setStatusText(act.getString(R.string.s_801))
+        trimLog()
+
+        drawScope.launch {
+            val started = System.currentTimeMillis()
+            try {
+                val res = DrawCore.generate(
+                    prompt = prompt,
+                    n = 1,
+                    seed = args["seed"]?.toLongOrNull() ?: -1L,
+                    steps = args["sample_steps"]?.toIntOrNull() ?: args["steps"]?.toIntOrNull(),
+                    cfg = args["txt_cfg"]?.toFloatOrNull() ?: args["cfg"]?.toFloatOrNull(),
+                    width = args["width"]?.toIntOrNull(),
+                    height = args["height"]?.toIntOrNull(),
+                    negative = args["negative_prompt"] ?: args["negative"],
+                    sampler = args["sample_method"]?.takeIf { it.isNotBlank() }?.let { samplerOf(it) },
+                    scheduler = args["scheduler"]?.takeIf { it.isNotBlank() }?.let { schedulerOf(it) },
+                    customSigmas = sigmas,
+                    // 回调在 DrawCore 的 IO 线程上，UI 一律切回主线程
+                    onStep = { cur, total ->
+                        act.runOnUiThread { if (total > 0) setProgress(cur * 100f / total) }
+                    },
+                )
+                val r = res.firstOrNull()
+                if (r == null) {
+                    setStatusText(act.getString(R.string.s_807, ""))
+                    return@launch
+                }
+                val ms = (System.currentTimeMillis() - started).toInt()
+                val line = act.getString(R.string.s_846, r.bitmap.width, r.bitmap.height, ms, r.seed)
+                setProgress(100f)
+                showBitmap(r.bitmap)
+                setStatusText(line)
+                appendLog(line)
+            } catch (e: Exception) {
+                val line = act.getString(R.string.s_807, e.message ?: e.javaClass.simpleName)
+                setStatusText(line)
+                appendLog(line)
+            } finally {
+                setRunning(false)
+            }
+        }
+    }
+
+    /** `"14.61,10.2,7.1,…,0.03"` → float[]；任何一段解析不了就整条作废 */
+    private fun parseSigmas(s: String): FloatArray? {
+        val out = ArrayList<Float>()
+        for (part in s.split(',', ' ', '\n', '\r', '\t')) {
+            if (part.isBlank()) continue
+            out.add(part.trim().toFloatOrNull() ?: return null)
+        }
+        return if (out.size >= 2) out.toFloatArray() else null
+    }
+
     // ==================== plugin.* ====================
 
     private fun ensureSession(): PluginSession {
@@ -994,9 +1103,13 @@ class JsonUiPage(
     }
 
     private fun setRunning(on: Boolean) {
-        buttonsByCall[HostActions.VIDEO]?.forEach {
-            it.isEnabled = !on
-            it.alpha = if (on) 0.5f else 1f
+        // 视频和图片是两个执行器，但都占用「同一块屏」：任一在跑，两边按钮一起禁用，
+        // 不然用户能在视频跑着的时候再点一次出图，然后两边抢不到资源、都以为对方卡了。
+        listOf(HostActions.VIDEO, HostActions.DRAW).forEach { call ->
+            buttonsByCall[call]?.forEach {
+                it.isEnabled = !on
+                it.alpha = if (on) 0.5f else 1f
+            }
         }
         buttonsByCall[HostActions.CANCEL]?.forEach {
             it.isEnabled = on
@@ -1037,7 +1150,6 @@ class JsonUiPage(
             "dpm++2m_sde" to SdCppEngine.Sampler.DPMPP2M_SDE,
             "dpm++2m_sde_bt" to SdCppEngine.Sampler.DPMPP2M_SDE_BT,
             "lms" to SdCppEngine.Sampler.LMS,
-            "dpm++2m_trailing" to SdCppEngine.Sampler.DPMPP2M_TRAILING,
         )
         aliases[key]?.let { return it }
         return SdCppEngine.Sampler.entries.firstOrNull { it.name.equals(key, true) }

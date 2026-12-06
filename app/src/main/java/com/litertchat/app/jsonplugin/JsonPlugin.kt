@@ -292,8 +292,19 @@ object HostActions {
     /** 取消当前长任务（视频动辄几十分钟，没有取消等于不可用） */
     const val CANCEL = "host.cancel"
 
+    /**
+     * 跑一次图片生成。参数对齐 [com.litertchat.app.DrawCore.generate]。
+     *
+     * 用的是**已经加载好的**绘图模型（和 OpenAI 兼容 API 一样，不替你加载）——
+     * 所以插件要在页面上说清楚"先到绘图页加载一个模型"。
+     *
+     * 额外认一个 `sigmas`：逗号分隔的浮点数，作为自定义 sigma 表透传。
+     * 给表就完全跳过 scheduler，步数以表长为准。宿主不解释表的内容。
+     */
+    const val DRAW = "host.draw"
+
     const val VIDEO_LOAD = "host.video.load"
     const val VIDEO_UNLOAD = "host.video.unload"
 
-    val ALL = setOf(VIDEO, CANCEL, VIDEO_LOAD, VIDEO_UNLOAD)
+    val ALL = setOf(VIDEO, CANCEL, DRAW, VIDEO_LOAD, VIDEO_UNLOAD)
 }

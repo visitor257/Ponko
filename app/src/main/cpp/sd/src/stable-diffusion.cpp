@@ -11,6 +11,9 @@
 #include "pipeline/diffusion_engine.h"
 #include "pipeline/generation.h"
 #include "pipeline/request.h"
+// sd_get_sigmas() 要调 denoiser->get_sigmas()：diffusion_engine.h 里
+// denoiser 只有前置声明，完整定义在这里。
+#include "runtime/denoiser.hpp"
 
 #define NONE_STR "NONE"
 
@@ -100,7 +103,6 @@ const char* sample_method_to_str[] = {
     "dpm++2m_sde",
     "dpm++2m_sde_bt",
     "lms",
-    "dpm++2m_trailing",
 };
 
 static_assert(SAMPLE_METHOD_COUNT == sizeof(sample_method_to_str) / sizeof(sample_method_to_str[0]),
@@ -782,6 +784,41 @@ SD_API bool sd_ctx_supports_video_generation(const sd_ctx_t* sd_ctx) {
         return true;
     }
     return sd_version_supports_video_generation(sd_ctx->sd->version);
+}
+
+// Exports the sigma schedule for the given step count and resolution. See the
+// declaration in stable-diffusion.h for why this exists: it lets a caller take over
+// the schedule via custom_sigmas without the library having to know what for.
+SD_API int sd_get_sigmas(sd_ctx_t* sd_ctx, int steps, int width, int height,
+                         enum scheduler_t scheduler, float** out_sigmas) {
+    if (out_sigmas != nullptr) {
+        *out_sigmas = nullptr;
+    }
+    if (sd_ctx == nullptr || sd_ctx->sd == nullptr || out_sigmas == nullptr) {
+        return 0;
+    }
+    // SCHEDULER_COUNT is "auto" and needs the sample method to resolve; refuse it
+    // rather than return a schedule a real run would never use.
+    if (steps < 1 || width <= 0 || height <= 0 || scheduler == SCHEDULER_COUNT) {
+        return 0;
+    }
+    StableDiffusionGGML* sd = sd_ctx->sd;
+    if (sd->denoiser == nullptr) {
+        return 0;
+    }
+    const int seq_len = sd->get_image_seq_len(height, width);
+    std::vector<float> sigmas = sd->denoiser->get_sigmas(
+        static_cast<uint32_t>(steps), seq_len, scheduler, sd->version, nullptr);
+    if (sigmas.size() < 2) {
+        return 0;
+    }
+    float* buf = static_cast<float*>(std::malloc(sizeof(float) * sigmas.size()));
+    if (buf == nullptr) {
+        return 0;
+    }
+    std::copy(sigmas.begin(), sigmas.end(), buf);
+    *out_sigmas = buf;
+    return static_cast<int>(sigmas.size());
 }
 
 SD_API bool sd_ctx_load_control_net(sd_ctx_t* sd_ctx, const char* path) {

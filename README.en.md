@@ -171,6 +171,7 @@ Serves the **already loaded** drawing model over an OpenAI-compatible text-to-im
 - **Client settings**: Base URL = `http://<phone-lan-ip>:8081/v1` (**note the different port**; the app shows both addresses and copies on tap)
 - **Request**: `{"prompt": "..."}` is enough. Optional `n` (1-4), `size` (e.g. `"512x512"`), `seed`, `steps`, `cfg_scale`, `negative_prompt`; **anything you do not send comes from the drawing page's current settings** (steps / CFG / size / sampler / scheduler / LoRA)
 - **Response**: `{"created": ..., "data": [{"b64_json": "..."}]}` - only `response_format=b64_json` is supported, as this server has no public URL to serve images from
+- **Custom sampling schedule (`sigmas`)**: add `sigmas: [floats]` to the request and the scheduler is **skipped entirely** - sampling follows your table, and the step count comes from the table (`length - 1`), ignoring `steps`. The companion `POST /v1/sigmas` returns the table sd.cpp would use for the current settings (`{"sigmas":[...],"steps":N}`; accepts `steps` / `scheduler` / `width` / `height`), so a client can fetch it, trim a step off, and send it back - that is how variants like "trailing" are built, without the host knowing any sampler name
 
 - **Security**: the server listens on **every** network interface of the phone, including public ones. Without an API key, anyone who can reach the address can use your model and battery - **exposing it to the internet is your call** (set a key, or keep it on a trusted network)
 
