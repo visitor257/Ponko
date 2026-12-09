@@ -779,7 +779,7 @@ Try a different word, or tap Clear above.</string>
     <string name="s_781">Pause</string>
     <string name="s_782">JSON plugins</string>
     <string name="s_783">Import JSON</string>
-    <string name="s_784">None yet. A JSON plugin is a single .json file — the page layout plus which host action each button calls. Import one below.</string>
+    <string name="s_784">A JSON plugin is a single .json file — the page layout plus which host action each button calls. Use \"Import JSON\" above to drop one in.</string>
     <string name="s_785">‹ Back</string>
     <string name="s_786">This page calls: %1$s</string>
     <string name="s_787">This control (type %1$d) only works inside a Ponko-EX plugin</string>
@@ -842,4 +842,7 @@ Try a different word, or tap Clear above.</string>
     <string name="s_844">The drawing engine is busy</string>
     <string name="s_845">Bad sigmas: expected comma-separated numbers</string>
     <string name="s_846">Generated %1$dx%2$d in %3$d ms (seed %4$d)</string>
+    <string name="s_847">Delete \"%1$s\"?\n\nThis only removes the .json file from the plugin folder. You can import it again any time.</string>
+    <string name="s_848">Deleted</string>
+    <string name="s_849">Delete failed: the file is still there</string>
 </resources>

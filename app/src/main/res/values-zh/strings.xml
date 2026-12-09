@@ -779,7 +779,7 @@
     <string name="s_781">暂停</string>
     <string name="s_782">JSON 插件</string>
     <string name="s_783">导入 JSON</string>
-    <string name="s_784">还没有。JSON 插件就是一个 .json 文件：页面怎么排，加上每个按钮调哪个宿主动作。可以在下面导入一份。</string>
+    <string name="s_784">JSON 插件则是一个 .json 文件：页面怎么排，加上每个按钮调哪个宿主动作 —— 点上面的「导入 JSON」就能放一份进来。</string>
     <string name="s_785">‹ 返回</string>
     <string name="s_786">本页会调用：%1$s</string>
     <string name="s_787">这个控件（type %1$d）只有 Ponko-EX 插件能用</string>
@@ -842,4 +842,7 @@
     <string name="s_844">绘图引擎正忙</string>
     <string name="s_845">sigmas 格式不对：需要逗号分隔的数字</string>
     <string name="s_846">已生成 %1$dx%2$d，耗时 %3$d 毫秒（seed %4$d）</string>
+    <string name="s_847">删除「%1$s」？\n\n只是把这个 .json 文件从插件目录里移走，随时可以再导入一次。</string>
+    <string name="s_848">已删除</string>
+    <string name="s_849">删除失败：文件还在目录里</string>
 </resources>

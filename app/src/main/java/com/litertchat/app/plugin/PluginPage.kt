@@ -306,6 +306,15 @@ class PluginPage(
         toolbar.addView(btnRefresh)
         val btnHelp = smallButton(getString(R.string.s_480)) { showInstallHelp() }
         toolbar.addView(btnHelp, wrapWrap().apply { leftMargin = dp(8) })
+        // 「导入 JSON」和上面两个同一行。
+        //
+        // 它原来在列表最底下、JSON 那一段的末尾 —— 要导入一份得先把整页滑到底，
+        // 而"放一份插件进来"和"重新扫描"本来是同一类动作，放在一起才找得到。
+        //
+        // 三个按钮挤一行是可接受的：都是 wrap_content，窄屏 + 大字号时最坏情况是
+        // 文字换行，不会截断或错位（和卡片里那五个按钮同一个取舍）。
+        val btnImport = smallButton(getString(R.string.s_783)) { pickJsonPlugin() }
+        toolbar.addView(btnImport, wrapWrap().apply { leftMargin = dp(8) })
         root.addView(toolbar, matchWrap().apply { topMargin = dp(12) })
 
         // ---- 搜索框（默认收起，由顶栏 🔍 打开）----
@@ -983,14 +992,31 @@ class PluginPage(
         val q = searchQuery.trim()
         val shown = if (q.isEmpty()) allItems else allItems.filter { matches(it, q) }
 
-        if (shown.isEmpty()) {
+        // JSON 插件和 APK 插件进同一张列表。
+        //
+        // 原来分成"装出来的"和"一个 .json 文件"两段，各带分段标题和各自的导入按钮。
+        // 对用户来说两者都是"Ponko-EX 里多出来的一页"、点开就用 ——
+        // 先分清它是怎么来的再决定点不点，是多余的一步。
+        // 卡片上仍然看得出区别（APK 那张有版本号、签名、启用/卸载，
+        // JSON 这张只有名字和动作数），但不再有分段把它隔开。
+        val scan = com.litertchat.app.jsonplugin.JsonPlugins.scan(act)
+        jsonErrors = scan.errors
+        val needle = q.lowercase(java.util.Locale.ROOT)
+        val shownJson = if (needle.isEmpty()) scan.plugins else scan.plugins.filter {
+            it.name.lowercase(java.util.Locale.ROOT).contains(needle) ||
+                it.id.lowercase(java.util.Locale.ROOT).contains(needle)
+        }
+
+        if (shown.isEmpty() && shownJson.isEmpty()) {
             host.addView(
                 if (q.isEmpty()) {
                     emptyCard(
                         getString(R.string.s_503),
                         getString(R.string.s_617) +
                             getString(R.string.s_618) +
-                            getString(R.string.s_506)
+                            getString(R.string.s_506) +
+                            "\n\n" +
+                            getString(R.string.s_784)
                     )
                 } else {
                     // 有查询却说"没有找到插件"会让人以为扫描坏了，
@@ -999,70 +1025,41 @@ class PluginPage(
                         getString(R.string.s_593, q),
                         // 总插件数作为参数传进去，不拼字符串 ——
                         // 中文是"已装的 N 个插件里…"，英文语序是 "None of the N …"
-                        getString(R.string.s_594, allItems.size)
+                        // 两种插件都算在内，否则搜不到时给出的总数会偏小
+                        getString(R.string.s_594, allItems.size + scan.plugins.size)
                     )
                 }
             )
         } else {
+            // APK 在前、JSON 在后：顺序固定，重画时卡片不会来回跳位置
             shown.forEach { item ->
                 host.addView(itemCard(item), matchWrap().apply { topMargin = dp(8) })
             }
+            shownJson.forEach { p ->
+                host.addView(jsonPluginCard(p), matchWrap().apply { topMargin = dp(8) })
+            }
         }
 
-        // JSON 插件排在 APK 插件后面：它们没有进程、没有签名、也不需要"启用"，
-        // 混在卡片里会让人以为也是装出来的。单独一段、单独一个导入按钮。
-        appendJsonSection(host, q)
-    }
-
-    /**
-     * 「JSON 插件」区。
-     *
-     * 每次重画都重新扫目录：改一份 JSON 保存后就该立刻生效，缓存反而会出现
-     * "我明明改了，页面还是旧的"。目录里通常只有几份文件，扫一次是微秒级。
-     */
-    private fun appendJsonSection(host: LinearLayout, q: String) {
-        val scan = com.litertchat.app.jsonplugin.JsonPlugins.scan(act)
-        jsonErrors = scan.errors
-        val needle = q.trim().lowercase(java.util.Locale.ROOT)
-        val shown = if (needle.isEmpty()) scan.plugins else scan.plugins.filter {
-            it.name.lowercase(java.util.Locale.ROOT).contains(needle) ||
-                it.id.lowercase(java.util.Locale.ROOT).contains(needle)
-        }
-
-        host.addView(TextView(act).apply {
-            text = getString(R.string.s_782)
-            textSize = 13f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(pal.primary)
-            setPadding(0, dp(18), 0, dp(2))
-        }, matchWrap())
-
-        if (shown.isEmpty()) {
-            host.addView(TextView(act).apply {
-                text = getString(R.string.s_784)
-                textSize = 11.5f
-                setTextColor(pal.hint)
-                setPadding(0, dp(2), 0, dp(4))
-            }, matchWrap())
-        }
-        shown.forEach { p ->
-            host.addView(jsonPluginCard(p), matchWrap().apply { topMargin = dp(6) })
-        }
         // 坏文件要说出来：用户放了一份进去却没出现，最可能的原因就在这几行里
         jsonErrors.forEach { (name, why) ->
             host.addView(TextView(act).apply {
                 text = getString(R.string.s_815, name, why)
                 textSize = 10.5f
                 setTextColor(pal.err)
-                setPadding(0, dp(2), 0, 0)
+                setPadding(0, dp(6), 0, 0)
             }, matchWrap())
         }
-
-        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(smallButton(getString(R.string.s_783)) { pickJsonPlugin() })
-        host.addView(row, matchWrap().apply { topMargin = dp(8) })
     }
 
+    /**
+     * 一张 JSON 插件卡片。
+     *
+     * 和 APK 插件那张卡同一套规矩：**卡片上就有按钮**，不用先点进去才知道能干什么。
+     * 那个「进入」与 APK 卡上的同名同色 —— 两者打开的都是"它自己的一页"。
+     *
+     * `id · N 条动作` 那行留着：JSON 插件没有版本号也没有签名，
+     * 出了问题用户得能报得出是哪一份、写了几个动作。
+     */
     private fun jsonPluginCard(p: com.litertchat.app.jsonplugin.JsonPlugin): View {
         val card = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
@@ -1091,7 +1088,74 @@ class PluginPage(
                 setPadding(0, dp(6), 0, 0)
             })
         }
+
+        // ---- 按钮行：进入 · 删除 ----
+        //
+        // 只有这两个：JSON 插件没有进程、没有签名，也就没有「启用 / 停用 / 激活」
+        // 可言 —— 它在目录里就等于"已启用"，执行永远是宿主的事。
+        //
+        // 「删除」用红色描边，和 APK 卡的「卸载」是同一个位置的同一类操作。
+        // 这也是 JSON 插件**唯一的删除入口**：文件在应用私有目录里，
+        // release 包 run-as 不通，别的地方都碰不到它。
+        val actions = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        actions.addView(smallButton(getString(R.string.s_518)) { openJsonUi(p) })
+        actions.addView(dangerButton(getString(R.string.s_050)) { confirmDeleteJson(p) },
+            wrapWrap().apply { leftMargin = dp(8) })
+        card.addView(actions)
+
         return card
+    }
+
+    /** 删一份 JSON 插件：先问一句，再删文件、重画列表 */
+    private fun confirmDeleteJson(p: com.litertchat.app.jsonplugin.JsonPlugin) {
+        // 标题/正文/按钮配色都从 pal 取，理由同 [showPluginAbout]：
+        // Activity 主题在「App 内切深浅色」后是陈旧的，跟着系统走会深底深字
+        val title = TextView(act).apply {
+            setText(getString(R.string.s_050))
+            textSize = 16f
+            setTextColor(pal.text)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, 0, dp(10))
+        }
+        val body = TextView(act).apply {
+            text = getString(R.string.s_847, p.name)
+            textSize = 13f
+            setTextColor(pal.subText)
+            setLineSpacing(dp(3).toFloat(), 1f)
+        }
+        val content = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            // 内边距自己给：`setView()` 的自定义面板在这套主题里几乎不带边距，
+            // 不给的话标题和正文会贴着弹窗左边缘（真机上看过）
+            setPadding(dp(20), dp(18), dp(20), dp(4))
+            addView(title, matchWrap())
+            addView(body, matchWrap())
+        }
+
+        val dlg = android.app.AlertDialog.Builder(act)
+            .setView(content)
+            .setNegativeButton(getString(R.string.s_794), null)
+            .setPositiveButton(getString(R.string.s_050)) { _, _ ->
+                runCatching { com.litertchat.app.jsonplugin.JsonPlugins.delete(act, p.id) }
+                // 删完扫一遍再说"删了"：静默失败会让人反复点，
+                // 而这里能失败的情况是真实存在的（存储只读、文件被占用）
+                val still = com.litertchat.app.jsonplugin.JsonPlugins.scan(act)
+                    .plugins.any { it.id == p.id }
+                toast(getString(if (still) R.string.s_849 else R.string.s_848))
+                refresh()
+            }
+            .create()
+        dlg.show()
+        // 必须在 show() 之后：按钮是 show 时才建出来的
+        dlg.window?.setBackgroundDrawable(
+            android.graphics.drawable.InsetDrawable(rounded(pal.surface, 16), dp(20))
+        )
+        dlg.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(pal.err)
+        dlg.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setTextColor(pal.primary)
     }
 
     private fun pickJsonPlugin() {
@@ -2799,6 +2863,9 @@ class PluginPage(
             2. 用文件管理器点开它
             3. 系统会提示「未知来源」→ 允许
             4. 安装完成后回到这一页，点「重新扫描」
+
+            JSON 插件不用安装：点上面的「导入 JSON」选一份 .json 就行，
+            它会出在同一张列表里。
 
             如果扫描不到，检查插件和 Ponko 是不是同一把密钥签的名。
         """.trimIndent()
