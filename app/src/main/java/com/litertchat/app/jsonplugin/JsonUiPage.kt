@@ -282,13 +282,20 @@ class JsonUiPage(
         }
     }
 
-    /** 返回 (标签页之外的节点, 标签页)。没有 TABS_START 时全部进第一项。 */
+    /**
+     * 返回 (标签页之外的节点, 标签页)。
+     *
+     * 没有 TABS_START 时返回**空列表**，不是"一个装着 pre 的假标签页" ——
+     * 那样 `tabs[0].nodes` 和 `pre` 就是同一个 ArrayList，调用处
+     * `renderNodes(pre)` 与 `renderNodes(tabs[0].nodes)` 各画一遍，
+     * 整页内容会重复渲染（2026-12-09 在 trailing 插件上实测到）。
+     */
     private fun parsePage(): Pair<MutableList<Node>, List<TabDef>> {
         val cur = Cursor(plugin.items)
         val pre = ArrayList<Node>()
         cur.parseUntil(setOf(U_TABS_START), pre)
         if (cur.pos >= plugin.items.size || plugin.items[cur.pos].type != U_TABS_START) {
-            return pre to listOf(TabDef("", "", pre))
+            return pre to emptyList()
         }
         cur.pos++    // 跳过 TABS_START
         val defs = ArrayList<TabDef>()
@@ -303,7 +310,7 @@ class JsonUiPage(
             cur.parseUntil(setOf(U_TAB, U_TABS_END), kids)
             defs.add(TabDef(head.key, head.label.ifEmpty { head.key }, kids))
         }
-        if (defs.isEmpty()) return pre to listOf(TabDef("", "", pre))
+        if (defs.isEmpty()) return pre to emptyList()
         return pre to defs
     }
 
